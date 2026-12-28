@@ -3,6 +3,7 @@ package flipfinder;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -47,25 +48,32 @@ public class FlipFinderMod implements ClientModInitializer {
         long now = System.currentTimeMillis();
         long cooldown = config.cacheSeconds * 1000L;
         if (now - lastScanMillis < cooldown) {
-            say(client, "Scan is on cooldown. Showing last results.");
+            say(client, "Scan is on cooldown. Showing last results.", ChatFormatting.GRAY);
             showDeals(client, lastDeals);
             return;
         }
         lastScanMillis = now;
-        say(client, "Scanning auction house...");
+        say(client, "Scanning auction house...", ChatFormatting.GRAY);
 
         CompletableFuture.supplyAsync(() -> {
             try {
                 AuctionClient api = new AuctionClient();
                 var active = api.fetchActive(config.maxPagesActive);
-                var sales = api.fetchRecentSales();
-                return new FlipAnalyzer(config).analyze(active, sales);
+                // Sold history comes from Coflnet, one request per candidate item.
+                return new FlipAnalyzer(config).analyze(active, key -> {
+                    try {
+                        return api.fetchSoldPrices(key);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return List.<Long>of();
+                    }
+                });
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
         }).whenComplete((deals, err) -> client.execute(() -> {
             if (err != null) {
-                say(client, "Scan failed: " + err.getCause().getMessage());
+                say(client, "Scan failed: " + err.getCause().getMessage(), ChatFormatting.RED);
                 return;
             }
             lastDeals = deals;
@@ -75,21 +83,19 @@ public class FlipFinderMod implements ClientModInitializer {
 
     private static void showDeals(Minecraft client, List<FlipAnalyzer.Deal> deals) {
         if (deals.isEmpty()) {
-            say(client, "No deals passed your filters right now.");
+            say(client, "No deals passed your filters right now.", ChatFormatting.YELLOW);
             return;
         }
+        say(client, "Top " + deals.size() + " deals (buy price vs. average sale price):", ChatFormatting.AQUA);
         for (FlipAnalyzer.Deal d : deals) {
-            String warn = d.warnings().isEmpty() ? "" : " [" + String.join(", ", d.warnings()) + "]";
-            say(client, String.format("%s | buy %,d | median sale %,d | profit ~%,d | %d sales%s",
-                    d.itemName(), d.price(), d.medianSale(), d.estimatedProfit(), d.recentSales(), warn));
-            // Chat click-to-copy. See GameAdapter for the version-specific part.
-            GameAdapter.sayCopyable(client, "  /viewauction " + d.uuid(), "/viewauction " + d.uuid());
+            GameAdapter.sayDeal(client, d);
         }
     }
 
-    private static void say(Minecraft client, String msg) {
+    private static void say(Minecraft client, String msg, ChatFormatting color) {
         if (client.player != null) {
-            client.player.sendSystemMessage(Component.literal("[FlipFinder] " + msg));
+            client.player.sendSystemMessage(
+                    Component.literal("[FlipFinder] " + msg).withStyle(color));
         }
     }
 }
