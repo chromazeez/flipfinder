@@ -45,6 +45,10 @@ final class GameAdapter {
                 "   Sales: ", ChatFormatting.GRAY,
                 String.valueOf(d.soldCount()), ChatFormatting.WHITE));
 
+        client.player.sendSystemMessage(line(
+                "    Max bid for your minimum profit: ", ChatFormatting.GRAY,
+                coins(d.maxBid()), ChatFormatting.LIGHT_PURPLE));
+
         for (String w : d.warnings()) {
             client.player.sendSystemMessage(
                     Component.literal("    ! " + w).withStyle(ChatFormatting.RED));
