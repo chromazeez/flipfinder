@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "flipfinder",
+  "version": "${version}",
+  "name": "Flip Finder",
+  "description": "Finds Hypixel SkyBlock auction flip candidates from public API data. Never buys or sends commands for you.",
+  "authors": [],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [ "flipfinder.FlipFinderMod" ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~26.4",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
