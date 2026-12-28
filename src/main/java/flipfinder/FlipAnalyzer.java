@@ -30,6 +30,7 @@ public final class FlipAnalyzer {
             long estimatedProfit,  // after fee, using the lower of median and avg
             double roi,            // profit / buy price
             int soldCount,
+            long maxBid,           // most you should pay and still hit your minimum profit
             List<String> warnings) {}
 
     private final FlipConfig cfg;
@@ -96,12 +97,20 @@ public final class FlipAnalyzer {
 
             // Use the lower of median and average: the more conservative number.
             long target = Math.min(median, avg);
-            long fee = Math.round(target * cfg.feeRate);
+            // Auction tax is tiered: 1% under 10M, 2% from 10M to 100M (per Coflnet's guide).
+            double taxRate = target < 10_000_000L ? cfg.feeRate : 0.02;
+            long fee = Math.round(target * taxRate);
             long profit = target - fee - l.price();
             if (profit < cfg.minProfit) continue;
 
             double roi = l.price() > 0 ? (double) profit / l.price() : 0;
-            deals.add(new Deal(l.uuid(), l.itemName(), l.price(), median, avg, profit, roi, n, warnings));
+            // Coflnet's guide says to reject suspiciously large margins: flag them instead.
+            if (roi > 1.5) {
+                warnings.add("Margin over 150%: verify before buying");
+            }
+            // Coflnet's formula: max bid = target after tax - desired profit.
+            long maxBid = Math.round(target * (1 - taxRate)) - cfg.minProfit;
+            deals.add(new Deal(l.uuid(), l.itemName(), l.price(), median, avg, profit, roi, n, maxBid, warnings));
         }
 
         deals.sort(Comparator.comparingLong(Deal::estimatedProfit).reversed());
