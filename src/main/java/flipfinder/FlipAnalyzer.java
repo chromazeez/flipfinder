@@ -1,26 +1,35 @@
 package flipfinder;
 
 import flipfinder.AuctionClient.Listing;
-import flipfinder.AuctionClient.Sale;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
- * Pure logic, no Minecraft imports. Easy to test and survives game updates.
+ * Pure logic, no Minecraft imports.
+ *
+ * Price basis: we don't trust one listing or one sale. We use sold-auction
+ * history and only the middle 50% of sales (between the 25th and 75th
+ * percentile), so a single fake listing or one-off sale can't set the price.
  */
 public final class FlipAnalyzer {
+
+    /** Max items to check against sold history per scan (each check is one API call). */
+    static final int MAX_ITEMS_TO_CHECK = 40;
 
     public record Deal(
             String uuid,
             String itemName,
-            long price,
+            long buyPrice,
             long medianSale,
-            long estimatedProfit,
-            int recentSales,
+            long avgSale,          // trimmed average (middle 50% of sales)
+            long estimatedProfit,  // after fee, using the lower of median and avg
+            double roi,            // profit / buy price
+            int soldCount,
             List<String> warnings) {}
 
     private final FlipConfig cfg;
@@ -29,51 +38,70 @@ public final class FlipAnalyzer {
         this.cfg = cfg;
     }
 
-    public List<Deal> analyze(List<Listing> active, List<Sale> sales) {
-        // Group BIN sales by item name.
-        Map<String, List<Long>> salePrices = new HashMap<>();
-        for (Sale s : sales) {
-            if (!s.bin()) continue;
-            salePrices.computeIfAbsent(s.key(), k -> new ArrayList<>()).add(s.price());
-        }
-
-        // Keep only the cheapest listing per item, so one item doesn't flood the list.
+    /** soldFetcher returns sold-auction prices for an internal item id. */
+    public List<Deal> analyze(List<Listing> active, Function<String, List<Long>> soldFetcher) {
+        // Cheapest BIN listing per item.
         Map<String, Listing> cheapest = new HashMap<>();
         for (Listing l : active) {
             if (l.price() > cfg.maxBudget) continue;
             cheapest.merge(l.key(), l, (a, b) -> a.price() <= b.price() ? a : b);
         }
 
+        // Check the cheapest listings first; each check costs one API call.
+        List<Listing> candidates = new ArrayList<>(cheapest.values());
+        candidates.sort(Comparator.comparingLong(Listing::price));
+        if (candidates.size() > MAX_ITEMS_TO_CHECK) {
+            candidates = candidates.subList(0, MAX_ITEMS_TO_CHECK);
+        }
+
         List<Deal> deals = new ArrayList<>();
-        for (Listing l : cheapest.values()) {
-            List<Long> prices = salePrices.get(l.key());
-            if (prices == null) continue;
-            int n = prices.size();
+        for (Listing l : candidates) {
+            List<Long> raw = soldFetcher.apply(l.key());
+            int n = raw.size();
             if (n < cfg.minRecentSales) continue;
 
             List<String> warnings = new ArrayList<>();
-            boolean risky = cfg.riskyKeywords.stream().anyMatch(k -> l.itemName().contains(k));
-            if (risky && n < cfg.riskyMinSales) {
-                warnings.add("Risky category with thin sales (" + n + " recent)");
-                continue;
-            }
 
-            long[] sorted = prices.stream().mapToLong(Long::longValue).sorted().toArray();
+            boolean risky = cfg.riskyKeywords.stream().anyMatch(k -> l.itemName().contains(k));
+            if (risky && n < cfg.riskyMinSales) continue;
+
+            long[] sorted = raw.stream().mapToLong(Long::longValue).sorted().toArray();
             long median = sorted[n / 2];
             long q1 = sorted[n / 4];
             long q3 = sorted[(3 * n) / 4];
 
-            // Spread check: a wide middle range means the price is unstable.
-            if (q1 > 0 && (double) q3 / q1 > cfg.volatilityLimit) {
-                warnings.add("Volatile prices (middle range is wide)");
-                continue;
+            // Unstable prices: the middle half is too spread out to trust.
+            if (q1 <= 0 || (double) q3 / q1 > cfg.volatilityLimit) continue;
+
+            // Trimmed average: mean of the middle 50% only.
+            long sum = 0;
+            int count = 0;
+            for (long v : sorted) {
+                if (v >= q1 && v <= q3) {
+                    sum += v;
+                    count++;
+                }
+            }
+            long avg = count > 0 ? sum / count : median;
+
+            // Spike warning: one sale far above the middle means the top end may be inflated.
+            if (sorted[n - 1] > 5L * median) {
+                warnings.add("Some sales far above normal");
             }
 
-            long fee = Math.round(median * cfg.feeRate);
-            long profit = median - fee - l.price();
+            // Listing far below typical sales can be a trap or an unusual roll.
+            if (l.price() * 2 < median) {
+                warnings.add("Listed far below average: check the item");
+            }
+
+            // Use the lower of median and average: the more conservative number.
+            long target = Math.min(median, avg);
+            long fee = Math.round(target * cfg.feeRate);
+            long profit = target - fee - l.price();
             if (profit < cfg.minProfit) continue;
 
-            deals.add(new Deal(l.uuid(), l.itemName(), l.price(), median, profit, n, warnings));
+            double roi = l.price() > 0 ? (double) profit / l.price() : 0;
+            deals.add(new Deal(l.uuid(), l.itemName(), l.price(), median, avg, profit, roi, n, warnings));
         }
 
         deals.sort(Comparator.comparingLong(Deal::estimatedProfit).reversed());
