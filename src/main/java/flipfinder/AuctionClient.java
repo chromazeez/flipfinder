@@ -23,8 +23,9 @@ public final class AuctionClient {
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
-    public record Listing(String uuid, String itemName, long price, boolean bin) {}
-    public record Sale(String itemName, long price, boolean bin) {}
+    /** itemName is the display name (for chat); key is the internal id (for matching). */
+    public record Listing(String uuid, String itemName, String key, long price, boolean bin) {}
+    public record Sale(String key, long price, boolean bin) {}
 
     /** Active listings, across up to maxPages pages. */
     public List<Listing> fetchActive(int maxPages) throws IOException, InterruptedException {
@@ -45,8 +46,12 @@ public final class AuctionClient {
         List<Sale> out = new ArrayList<>();
         for (var el : body.getAsJsonArray("auctions")) {
             JsonObject a = el.getAsJsonObject();
+            // auctions_ended has no item_name, so match on the internal id from item_bytes.
+            if (!a.has("item_bytes")) continue;
+            String key = NbtItem.internalId(a.get("item_bytes").getAsString());
+            if (key == null) continue;
             out.add(new Sale(
-                    a.get("item_name").getAsString(),
+                    key,
                     a.get("price").getAsLong(),
                     a.has("bin") && a.get("bin").getAsBoolean()));
         }
@@ -58,9 +63,13 @@ public final class AuctionClient {
             JsonObject a = el.getAsJsonObject();
             // Only buy-it-now listings are useful for flipping.
             if (!a.has("bin") || !a.get("bin").getAsBoolean()) continue;
+            if (!a.has("item_bytes")) continue;
+            String key = NbtItem.internalId(a.get("item_bytes").getAsString());
+            if (key == null) continue;
             out.add(new Listing(
                     a.get("uuid").getAsString(),
                     a.get("item_name").getAsString(),
+                    key,
                     a.get("starting_bid").getAsLong(),
                     true));
         }
