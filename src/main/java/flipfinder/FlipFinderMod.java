@@ -1,6 +1,5 @@
 package flipfinder;
 
-import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -8,7 +7,6 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -32,10 +30,10 @@ public class FlipFinderMod implements ClientModInitializer {
         KeyMapping.Category category = KeyMapping.Category.register(
                 Identifier.fromNamespaceAndPath("flipfinder", "main"));
 
+        // 71 is the key code for G.
         scanKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.flipfinder.scan",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_G,
+                71,
                 category));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -91,7 +89,7 @@ public class FlipFinderMod implements ClientModInitializer {
 
     private static void say(Minecraft client, String msg) {
         if (client.player != null) {
-            client.player.displayClientMessage(Component.literal("[FlipFinder] " + msg), false);
+            client.player.sendSystemMessage(Component.literal("[FlipFinder] " + msg));
         }
     }
 }
