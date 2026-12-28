@@ -18,6 +18,6 @@ final class GameAdapter {
         if (client.player == null) return;
         Component line = Component.literal(label).setStyle(
                 Style.EMPTY.withClickEvent(new ClickEvent.CopyToClipboard(command)));
-        client.player.displayClientMessage(line, false);
+        client.player.sendSystemMessage(line);
     }
 }
