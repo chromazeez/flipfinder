@@ -34,19 +34,19 @@ public final class FlipAnalyzer {
         Map<String, List<Long>> salePrices = new HashMap<>();
         for (Sale s : sales) {
             if (!s.bin()) continue;
-            salePrices.computeIfAbsent(s.itemName(), k -> new ArrayList<>()).add(s.price());
+            salePrices.computeIfAbsent(s.key(), k -> new ArrayList<>()).add(s.price());
         }
 
         // Keep only the cheapest listing per item, so one item doesn't flood the list.
         Map<String, Listing> cheapest = new HashMap<>();
         for (Listing l : active) {
             if (l.price() > cfg.maxBudget) continue;
-            cheapest.merge(l.itemName(), l, (a, b) -> a.price() <= b.price() ? a : b);
+            cheapest.merge(l.key(), l, (a, b) -> a.price() <= b.price() ? a : b);
         }
 
         List<Deal> deals = new ArrayList<>();
         for (Listing l : cheapest.values()) {
-            List<Long> prices = salePrices.get(l.itemName());
+            List<Long> prices = salePrices.get(l.key());
             if (prices == null) continue;
             int n = prices.size();
             if (n < cfg.minRecentSales) continue;
